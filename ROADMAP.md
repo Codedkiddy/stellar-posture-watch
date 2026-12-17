@@ -15,7 +15,7 @@ G4 are closed below, on the runs and on the reading of the body against the repo
 and 3.4 did not close it: one maintainer wrote both callers. Every claim here names the run or
 the file it was read from.
 
-Last updated: 2026-12-09T22:40Z (ci: add the supply-chain malware scan gate)
+Last updated: 2026-12-17T13:09Z (test(render_report): pin SEVERITIES, SEVERITY_RANK, SARIF_LEVEL, HEX64 boundary behaviour)
 rather than three, because a contributor who picked up two of them learned no format at all. The
 organization's `ISSUE_CONTRACT.md` in `posture-sec/.github` defines PI-1: a marker line naming the
 repository, the roadmap row, the kind and the wave tier, then nine numbered sections in the order a
@@ -819,6 +819,27 @@ it is why this repository's value right now is the plumbing rather than the find
   a missing required field and a non-dict entry still return `None` (no previous state);
   `tests/test_state_validation.py` covers both raise paths, all None-returning paths, and second-
   entry validation. **Issue:** #58.
+- [x] **9.70** Pin `SEVERITIES` boundary behaviour in `scripts/render_report.py`.
+  Done-when: `tests/test_scripts_render_reportpy_severities.py` pins the exact `("high", "warn")`
+  tuple and order, accepts both boundary members through `collect_findings()`, and rejects
+  representative non-members (`critical`, `info`, `medium`, wrong case and whitespace) with
+  `Refused`; production escaping and the hidden state comment are unchanged. **Issue:** #222.
+- [x] **9.71** Pin `SEVERITY_RANK` boundary behaviour in `scripts/render_report.py`.
+  Done-when: `tests/test_scripts_render_reportpy_severity_rank.py` pins `{"high": 0, "warn": 1}`,
+  the 0/1 rank boundaries and their order, `KeyError` and `.get` fallback on representative
+  non-members, and `sort_findings()` ordering high before warn regardless of rule, account or
+  fingerprint; production escaping and the hidden state comment are unchanged. **Issue:** #223.
+- [x] **9.72** Pin `SARIF_LEVEL` boundary behaviour in `scripts/render_report.py`.
+  Done-when: `tests/test_scripts_render_reportpy_sarif_level.py` pins
+  `{"high": "error", "warn": "warning"}`, both boundary mappings directly and through
+  `render_sarif()` on the captured high and warn fixtures, and the `"note"` fallback for a
+  representative non-member; production escaping and the hidden state comment are unchanged.
+  **Issue:** #224.
+- [x] **9.73** Pin `HEX64` boundary behaviour in `scripts/render_report.py`.
+  Done-when: `tests/test_scripts_render_reportpy_hex64.py` pins the exact regex pattern and
+  anchors, accepts 64-character lowercase hex through `HEX64` and `collect_findings()`, and
+  rejects 63/65-character, uppercase and non-hex representatives with no match and `Refused`;
+  production escaping and the hidden state comment are unchanged. **Issue:** #225.
 ## 6. Gates
 
 - [x] **G1** CI green on `main`: `ci / python` passing on the merged commit, and
@@ -884,7 +905,7 @@ it is why this repository's value right now is the plumbing rather than the find
 | 1 | The action | 11 | 11 | 100% |
 | 2 | Public shape | 12 | 13 | 92% |
 | 3 | Real use | 8 | 8 | 100% |
-| 9 (backlog) | Backlog, not scheduled | 70 | 71 | 99% |
+| 9 (backlog) | Backlog, not scheduled | 74 | 75 | 99% |
 | **All phases** | **Readiness total** | **38** | **39** | **97%** |
 | Gates | G1 to G5 | 4 | 5 | 80% |
 <!-- PROGRESS:END -->
@@ -893,6 +914,7 @@ it is why this repository's value right now is the plumbing rather than the find
 
 | Date (UTC) | Change | Tasks |
 | --- | --- | --- |
+| 2026-12-17T13:09Z | Tasks 9.70 to 9.73 close locally: added four focused stdlib unit test modules (`tests/test_scripts_render_reportpy_severities.py`, `tests/test_scripts_render_reportpy_severity_rank.py`, `tests/test_scripts_render_reportpy_sarif_level.py`, `tests/test_scripts_render_reportpy_hex64.py`) adding 25 cases that pin boundary and non-boundary behaviour for `SEVERITIES`, `SEVERITY_RANK`, `SARIF_LEVEL`, and `HEX64` in `scripts/render_report.py` without modifying production code, escaping logic, or the hidden state comment format. | 9.70, 9.71, 9.72, 9.73 |
 | 2026-11-28T12:55Z | Replace unverified Run 1 (`132891045102` / ledger `65434172`) in `docs/MAINNET_RUN.md` and align 3.3/3.8 notes with a verified live `stellar-gauge check` mainnet run at ledger `65716863` (commit `3a2aad12088d61541c53fb33bcba4b40fa440b93`, `2026-11-28T12:53:16Z`, exit 0, 1 info finding) and explicitly document that `watch.yml` runs on testnet under D-03. | 3.3, 3.8 |
 | 2026-11-25 | Task 3.8 closes: record Tuesday 2026-11-10 scheduled run proof (Run 42826185995, Job 129863979977), verify fallback leave-alone path with no inputs context; earlier 65434172 note in `docs/MAINNET_RUN.md` superseded on 2026-11-28. | 3.8 |
 | 2026-11-25 | Merged dependabot PR #178: routine dependency bump, merged after the roadmap gate asked for this row. No task changes and no behaviour change; the pinned tool and action versions move together. | none ticked |
