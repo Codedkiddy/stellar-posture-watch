@@ -1,96 +1,126 @@
 #!/usr/bin/env python3
-"""Focused boundary tests for render_report.HEX64 (issue #225).
-
-HEX64 is the compiled regex render_report uses to accept a finding fingerprint or a
-state-marker fingerprint: exactly 64 lowercase hexadecimal characters anchored at both
-ends. A loosened pattern would let a non-hex or wrong-length fingerprint through to the
-body and hidden state comment; a tightened one would refuse real fingerprints. These
-tests pin the exact pattern and its length, case, charset and anchor boundaries using
-the standard library only and no network.
-"""
+"""Focused boundary tests for render_report.HEX64 (issue #225)."""
 
 from __future__ import annotations
 
-import re
+import base64
+import json
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
 
-import render_report  # type: ignore[import-not-found]  # noqa: E402
+import render_report  # noqa: E402
+from render_report import (  # noqa: E402
+    HEX64,
+    MARKER_PREFIX,
+    MARKER_SUFFIX,
+    Refused,
+    collect_findings,
+    decode_state,
+)
 
-REAL_FINGERPRINT = "b03faa6106f2405560196e0cad9e0bb74cab9c08d798877c0d795019bddd43d6"
+VALID = "0123456789abcdef" * 4
+
+
+def _marker(fingerprint: str) -> str:
+    entry = {
+        "account": "GABC",
+        "fingerprint": fingerprint,
+        "rule": "flag-drift",
+        "severity": "high",
+    }
+    payload = json.dumps([entry], separators=(",", ":"), sort_keys=True)
+    encoded = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    return f"{MARKER_PREFIX}{encoded}{MARKER_SUFFIX}"
+
+
+def _report(fingerprint: object) -> dict[str, object]:
+    return {
+        "accounts": [
+            {
+                "snapshot": {"id": "GABC"},
+                "findings": [
+                    {
+                        "severity": "high",
+                        "fingerprint": fingerprint,
+                        "rule_id": "flag-drift",
+                        "message": "m",
+                    }
+                ],
+            }
+        ]
+    }
 
 
 class TestHex64Boundary(unittest.TestCase):
-    """Pin boundary and non-boundary matching for HEX64."""
+    """Pin boundary and representative behaviour of render_report.HEX64."""
 
-    def test_pattern_is_compiled_regex_with_exact_source(self) -> None:
-        self.assertIsInstance(render_report.HEX64, re.Pattern)
-        self.assertEqual(render_report.HEX64.pattern, r"^[0-9a-f]{64}$")
-        self.assertEqual(render_report.HEX64.flags & re.IGNORECASE, 0)
+    def test_exact_pattern(self) -> None:
+        self.assertEqual(HEX64.pattern, r"^[0-9a-f]{64}$")
 
-    def test_boundary_exact_64_lowercase_hex_matches(self) -> None:
-        for sample in ("0" * 64, "f" * 64, "0123456789abcdef" * 4):
-            with self.subTest(sample=sample):
-                self.assertIsNotNone(render_report.HEX64.match(sample))
-                self.assertIsNotNone(render_report.HEX64.search(sample))
-                self.assertEqual(render_report.HEX64.match(sample).span(), (0, 64))
+    def test_boundary_63_characters_is_rejected(self) -> None:
+        self.assertIsNone(HEX64.match("a" * 63))
 
-    def test_boundary_63_and_65_characters_do_not_match(self) -> None:
-        for sample in ("a" * 63, "a" * 65, "0" * 63, "f" * 65):
-            with self.subTest(length=len(sample)):
-                self.assertIsNone(render_report.HEX64.match(sample))
-                self.assertIsNone(render_report.HEX64.search(sample))
+    def test_boundary_64_characters_is_accepted(self) -> None:
+        for value in ("0" * 64, "f" * 64, VALID, "a" * 64):
+            with self.subTest(value=value):
+                self.assertIsNotNone(HEX64.match(value))
 
-    def test_boundary_uppercase_hex_does_not_match(self) -> None:
-        for sample in ("A" * 64, REAL_FINGERPRINT.upper(), "abcdef" * 10 + "ABCD"):
-            with self.subTest(sample=sample):
-                self.assertIsNone(render_report.HEX64.match(sample))
-                self.assertIsNone(render_report.HEX64.search(sample))
+    def test_boundary_65_characters_is_rejected(self) -> None:
+        self.assertIsNone(HEX64.match("a" * 65))
 
-    def test_boundary_non_hex_characters_do_not_match(self) -> None:
-        for sample in ("g" * 64, " " * 64, "-" * 64, "a" * 63 + "G", "\n" * 64):
-            with self.subTest(sample=sample):
-                self.assertIsNone(render_report.HEX64.match(sample))
-                self.assertIsNone(render_report.HEX64.search(sample))
+    def test_every_lowercase_hex_digit_is_accepted(self) -> None:
+        for char in "0123456789abcdef":
+            with self.subTest(char=char):
+                self.assertIsNotNone(HEX64.match(char * 64))
 
-    def test_boundary_anchors_reject_whitespace_and_embedded_matches(self) -> None:
-        for sample in (
-            "",
-            " " + "a" * 64,
-            "a" * 64 + " ",
-            " " + "a" * 63,
-            "a" * 63 + " ",
-            "a" * 32 + "\n" + "a" * 32,
-            "x" + "a" * 64,
-            "a" * 64 + "x",
-            "a" * 64 + "\n\n",
-        ):
-            with self.subTest(sample=repr(sample)):
-                self.assertIsNone(render_report.HEX64.match(sample))
-                self.assertIsNone(render_report.HEX64.search(sample))
+    def test_uppercase_and_non_hex_characters_are_rejected(self) -> None:
+        for value in ("A" * 64, "a" * 63 + "G", "g" * 64, "a" * 63 + " ", "a" * 63 + "-"):
+            with self.subTest(value=value):
+                self.assertIsNone(HEX64.match(value))
 
-    def test_boundary_trailing_single_newline_is_accepted_by_dollar_anchor(self) -> None:
-        # Python's `$` also matches just before a trailing newline; match() pins that
-        # boundary so a switch to fullmatch() or \Z is a visible behaviour change.
-        sample = "a" * 64 + "\n"
-        found = render_report.HEX64.match(sample)
-        self.assertIsNotNone(found)
-        assert found is not None
-        self.assertEqual(found.span(), (0, 64))
-        self.assertEqual(found.group(0), "a" * 64)
-        self.assertIsNone(render_report.HEX64.fullmatch(sample))
+    def test_empty_and_short_inputs_are_rejected(self) -> None:
+        for value in ("", "a", "abc123", "0" * 63):
+            with self.subTest(value=value):
+                self.assertIsNone(HEX64.match(value))
 
-    def test_non_boundary_representative_fingerprint_matches(self) -> None:
-        self.assertIsNotNone(render_report.HEX64.match(REAL_FINGERPRINT))
-        self.assertEqual(len(REAL_FINGERPRINT), 64)
-        self.assertEqual(
-            render_report.HEX64.sub("<fp>", REAL_FINGERPRINT),
-            "<fp>",
-        )
+    def test_anchors_refuse_leading_and_trailing_noise(self) -> None:
+        for value in (" " + "a" * 64, "a" * 64 + " ", "a" * 64 + "b", "x" + "a" * 63):
+            with self.subTest(value=value):
+                self.assertIsNone(HEX64.match(value))
+
+    def test_dollar_anchor_matches_before_a_single_trailing_newline(self) -> None:
+        # Python's `$` also matches immediately before a final newline, so this pins the
+        # current anchored-pattern contract and makes any change to the anchor visible.
+        self.assertIsNotNone(HEX64.match("a" * 64 + "\n"))
+        self.assertIsNone(HEX64.match("a" * 64 + "\n\n"))
+
+    def test_collect_findings_accepts_64_hex_and_refuses_boundary_fingerprints(self) -> None:
+        findings = collect_findings(_report(VALID), Path("policy.toml"))
+        self.assertEqual(findings[0]["fingerprint"], VALID)
+        for value in ("a" * 63, "a" * 65, "A" * 64, "g" * 64, "", None):
+            with self.subTest(value=value):
+                with self.assertRaises(Refused) as ctx:
+                    collect_findings(_report(value), Path("policy.toml"))
+                self.assertIn("64-character fingerprint", str(ctx.exception))
+
+    def test_decode_state_accepts_64_hex_and_refuses_boundary_fingerprints(self) -> None:
+        decoded = decode_state(_marker(VALID))
+        self.assertIsNotNone(decoded)
+        assert decoded is not None
+        self.assertEqual(decoded[0]["fingerprint"], VALID)
+        for value in ("a" * 63, "a" * 65, "A" * 64, "g" * 64, ""):
+            with self.subTest(value=value):
+                with self.assertRaises(Refused) as ctx:
+                    decode_state(_marker(value))
+                self.assertIn("fingerprint field is not valid", str(ctx.exception))
+
+    def test_symbol_is_exported_on_render_report(self) -> None:
+        self.assertIs(render_report.HEX64, HEX64)
 
 
 if __name__ == "__main__":

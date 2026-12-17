@@ -1,70 +1,120 @@
 #!/usr/bin/env python3
-"""Focused boundary tests for render_report.SEVERITIES (issue #222).
-
-SEVERITIES is the tuple of severity names render_report accepts from a report or a
-previous state marker. It is the allow-list decode_state() and sarif_rows() consult
-before a finding is rendered, so a renamed, added or reordered severity would change
-what the renderer accepts without any caller test noticing. These tests pin the exact
-tuple and its membership boundaries using the standard library only and no network.
-"""
+"""Focused boundary tests for render_report.SEVERITIES (issue #222)."""
 
 from __future__ import annotations
 
+import base64
+import json
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
 
-import render_report  # type: ignore[import-not-found]  # noqa: E402
+import render_report  # noqa: E402
+from render_report import (  # noqa: E402
+    MARKER_PREFIX,
+    MARKER_SUFFIX,
+    SEVERITIES,
+    Refused,
+    collect_findings,
+    decode_state,
+)
+
+
+def _marker(severity: str) -> str:
+    entry = {
+        "account": "GABC",
+        "fingerprint": "a" * 64,
+        "rule": "flag-drift",
+        "severity": severity,
+    }
+    payload = json.dumps([entry], separators=(",", ":"), sort_keys=True)
+    encoded = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    return f"{MARKER_PREFIX}{encoded}{MARKER_SUFFIX}"
+
+
+def _report(severity: object) -> dict[str, object]:
+    return {
+        "accounts": [
+            {
+                "snapshot": {"id": "GABC"},
+                "findings": [
+                    {
+                        "severity": severity,
+                        "fingerprint": "a" * 64,
+                        "rule_id": "flag-drift",
+                        "message": "hostile | *value*",
+                    }
+                ],
+            }
+        ]
+    }
 
 
 class TestSeveritiesBoundary(unittest.TestCase):
-    """Pin boundary and non-boundary membership for SEVERITIES."""
+    """Pin boundary and representative behaviour of render_report.SEVERITIES."""
 
-    def test_exact_tuple_value_and_type(self) -> None:
-        value = render_report.SEVERITIES
-        self.assertIsInstance(value, tuple)
-        self.assertEqual(value, ("high", "warn"))
-        self.assertEqual(len(value), 2)
-        self.assertEqual(len(set(value)), 2)
+    def test_exact_tuple_and_order(self) -> None:
+        self.assertIsInstance(SEVERITIES, tuple)
+        self.assertEqual(SEVERITIES, ("high", "warn"))
 
-    def test_boundary_first_and_last_entries_are_accepted(self) -> None:
-        first = render_report.SEVERITIES[0]
-        last = render_report.SEVERITIES[-1]
-        self.assertEqual(first, "high")
-        self.assertEqual(last, "warn")
-        self.assertIn(first, render_report.SEVERITIES)
-        self.assertIn(last, render_report.SEVERITIES)
+    def test_first_and_last_members_are_the_declared_severities(self) -> None:
+        self.assertEqual(SEVERITIES[0], "high")
+        self.assertEqual(SEVERITIES[-1], "warn")
+        self.assertEqual(len(SEVERITIES), 2)
 
-    def test_boundary_every_entry_is_lowercase_ascii_non_empty(self) -> None:
-        for severity in render_report.SEVERITIES:
+    def test_each_declared_severity_is_a_member(self) -> None:
+        for severity in SEVERITIES:
             with self.subTest(severity=severity):
-                self.assertIsInstance(severity, str)
-                self.assertEqual(severity, severity.lower())
-                self.assertEqual(severity, severity.strip())
-                self.assertTrue(severity.isascii())
-                self.assertNotEqual(severity, "")
+                self.assertIn(severity, SEVERITIES)
 
-    def test_boundary_order_is_high_then_warn(self) -> None:
-        self.assertEqual(list(render_report.SEVERITIES), ["high", "warn"])
-        self.assertEqual(render_report.SEVERITIES.index("high"), 0)
-        self.assertEqual(render_report.SEVERITIES.index("warn"), 1)
+    def test_representative_non_members_are_rejected(self) -> None:
+        for value in (
+            "info",
+            "note",
+            "error",
+            "critical",
+            "HIGH",
+            "Warn",
+            "",
+            " warn",
+            "high ",
+            None,
+            0,
+            ("high",),
+        ):
+            with self.subTest(value=value):
+                self.assertNotIn(value, SEVERITIES)
 
-    def test_boundary_unknown_and_case_variant_severities_are_rejected(self) -> None:
-        for sample in ("info", "medium", "critical", "note", "error", "HIGH", "Warn", "", " high"):
-            with self.subTest(sample=sample):
-                self.assertNotIn(sample, render_report.SEVERITIES)
+    def test_collect_findings_accepts_each_declared_severity(self) -> None:
+        for severity in SEVERITIES:
+            with self.subTest(severity=severity):
+                findings = collect_findings(_report(severity), Path("policy.toml"))
+                self.assertEqual([finding["severity"] for finding in findings], [severity])
 
-    def test_non_boundary_plain_strings_do_not_membership_match(self) -> None:
-        for sample in ("warning", "warn ", "highs", "low", "0", "1"):
-            with self.subTest(sample=sample):
-                self.assertNotIn(sample, render_report.SEVERITIES)
+    def test_collect_findings_refuses_severity_outside_the_tuple(self) -> None:
+        for severity in ("info", "HIGH", "high ", "", None):
+            with self.subTest(severity=severity):
+                with self.assertRaises(Refused) as ctx:
+                    collect_findings(_report(severity), Path("policy.toml"))
+                self.assertIn("unknown severity", str(ctx.exception))
 
-    def test_tuple_is_immutable_and_cannot_be_mutated_in_place(self) -> None:
-        with self.assertRaises(AttributeError):
-            render_report.SEVERITIES.append("info")  # type: ignore[attr-defined]
+    def test_decode_state_accepts_declared_severities_and_refuses_others(self) -> None:
+        for severity in SEVERITIES:
+            with self.subTest(severity=severity):
+                decoded = decode_state(_marker(severity))
+                self.assertIsNotNone(decoded)
+                assert decoded is not None
+                self.assertEqual([entry["severity"] for entry in decoded], [severity])
+        for severity in ("info", "critical", "HIGH", ""):
+            with self.subTest(severity=severity), self.assertRaises(Refused):
+                decode_state(_marker(severity))
+
+    def test_symbol_is_exported_on_render_report(self) -> None:
+        self.assertIs(render_report.SEVERITIES, SEVERITIES)
 
 
 if __name__ == "__main__":
